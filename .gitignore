@@ -1,0 +1,16 @@
+*.wav
+.venv/
+.venv-kokoro/
+.venv-rvc/
+.venv-kokoro-onnx/
+__pycache__/
+voxtype-*.wav
+.DS_Store
+.codex/
+.agents/
+AGENTS.md
+*CHECKPOINT.md
+models/**/.agent_harnesses.json
+models/**/xet/logs/
+models/**/.cache/
+!models/chines-meme/reference.wav

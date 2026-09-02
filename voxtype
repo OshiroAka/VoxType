@@ -1,0 +1,1485 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+APP_NAME="VoxType"
+SCRIPT_PATH="$(readlink -f "${BASH_SOURCE[0]}")"
+SCRIPT_DIR="$(cd "$(dirname "$SCRIPT_PATH")" && pwd)"
+SINK_NAME="voxtype_bus"
+SOURCE_NAME="voxtype_microphone"
+SINK_DESCRIPTION="VoxType Bus"
+SOURCE_DESCRIPTION="VoxType Microphone"
+
+RUNTIME_PARENT="${XDG_RUNTIME_DIR:-/tmp}"
+RUNTIME_DIR="${RUNTIME_PARENT}/voxtype-${UID}"
+STATE_FILE="${RUNTIME_DIR}/modules.state"
+LOCK_FILE="${RUNTIME_DIR}/speech.lock"
+PIPER_SOCKET="${RUNTIME_DIR}/piper.sock"
+PIPER_PID_FILE="${RUNTIME_DIR}/piper.pid"
+PIPER_MODEL_FILE="${RUNTIME_DIR}/piper.model"
+PIPER_LOG_FILE="${RUNTIME_DIR}/piper.log"
+PIPER_DAEMON_SCRIPT="${SCRIPT_DIR}/piper_daemon.py"
+PIPER_UNIT="voxtype-piper-daemon.service"
+KOKORO_SOCKET="${RUNTIME_DIR}/kokoro.sock"
+KOKORO_PID_FILE="${RUNTIME_DIR}/kokoro.pid"
+KOKORO_CONFIG_FILE="${RUNTIME_DIR}/kokoro.config"
+KOKORO_LOG_FILE="${RUNTIME_DIR}/kokoro.log"
+KOKORO_DAEMON_SCRIPT="${SCRIPT_DIR}/kokoro_daemon.py"
+RVC_SOCKET="${RUNTIME_DIR}/rvc.sock"
+RVC_PID_FILE="${RUNTIME_DIR}/rvc.pid"
+RVC_CONFIG_FILE="${RUNTIME_DIR}/rvc.config"
+RVC_LOG_FILE="${RUNTIME_DIR}/rvc.log"
+RVC_DAEMON_SCRIPT="${SCRIPT_DIR}/rvc_daemon.py"
+YOURTTS_SOCKET="${RUNTIME_DIR}/yourtts.sock"
+YOURTTS_PID_FILE="${RUNTIME_DIR}/yourtts.pid"
+YOURTTS_CONFIG_FILE="${RUNTIME_DIR}/yourtts.config"
+YOURTTS_LOG_FILE="${RUNTIME_DIR}/yourtts.log"
+YOURTTS_DAEMON_SCRIPT="${SCRIPT_DIR}/yourtts_daemon.py"
+KOKORO_UNIT="voxtype-kokoro-daemon.service"
+RVC_UNIT="voxtype-rvc-daemon.service"
+YOURTTS_UNIT="voxtype-yourtts-daemon.service"
+CONFIG_FILE="${XDG_CONFIG_HOME:-${HOME}/.config}/voxtype/config"
+
+DEFAULT_PROFILE="bot"
+DEFAULT_HEAR="no"
+ESPEAK_VOICE="pt-br"
+PIPER_MODEL=""
+PIPER_BIN=""
+PIPER_PYTHON=""
+KOKORO_PYTHON="${SCRIPT_DIR}/.venv-kokoro/bin/python"
+KOKORO_CACHE="${SCRIPT_DIR}/models/kokoro-cache"
+KOKORO_REPO="hexgrad/Kokoro-82M"
+KOKORO_VOICE="jf_alpha"
+KOKORO_THREADS="6"
+KOKORO_BACKEND="onnx"
+KOKORO_ONNX_PYTHON="${SCRIPT_DIR}/.venv-kokoro-onnx/bin/python"
+KOKORO_ONNX_MODEL="${SCRIPT_DIR}/models/kokoro-onnx/kokoro-v1.0.onnx"
+KOKORO_ONNX_VOICES="${SCRIPT_DIR}/models/kokoro-onnx/voices-v1.0.bin"
+KOKORO_ONNX_MODEL_SHA256="7d5df8ecf7d4b1878015a32686053fd0eebe2bc377234608764cc0ef3636a6c5"
+KOKORO_ONNX_VOICES_SHA256="bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d"
+ANIME_PROSODY="natural"
+ANIME_SUPPORT_VOICE="pf_dora"
+ANIME_BLEND_WEIGHT="0"
+NEURAL_CPU_AFFINITY="0,2,4,6"
+RVC_PYTHON="${SCRIPT_DIR}/.venv-rvc/bin/python"
+YOURTTS_PYTHON="${SCRIPT_DIR}/.venv-rvc/bin/python"
+YOURTTS_MODEL_DIR="${SCRIPT_DIR}/models/yourtts-cache/tts/tts_models--multilingual--multi-dataset--your_tts"
+YOURTTS_REFERENCE="${SCRIPT_DIR}/models/chines-meme/reference.wav"
+YOURTTS_MODEL_SHA256="017bfd8907c80bb5857d65d0223f0e4e4b9d699ef52e2a853d9cc7eb7e308cf0"
+YOURTTS_CONFIG_SHA256="4f0e44c39b52f4b4db14a55f103711e48027c3393a178f2c23344ac3fd08199d"
+YOURTTS_ENCODER_SHA256="8f96efb20cbeeefd81fd8336d7f0155bf8902f82f9474e58ccb19d9e12345172"
+YOURTTS_ENCODER_CONFIG_SHA256="fae90047dd3669412abaaee851817faed53e9cdae3f0f50f7558c8d4a61cc7b4"
+YOURTTS_SPEAKERS_SHA256="c97a053a8287e9578a353c8268ac5d8d8a4b469d8bc236b680faafbb85d7017d"
+YOURTTS_LANGUAGE_IDS_SHA256="5e0a37a76abc0ac018a43048924b61cf0b82de5879e1ea9a9b24541ce4e45c75"
+YOURTTS_REFERENCE_SHA256="adc729c38940b2653916ec5ef537088ebf613bd3fcc3602a2e10cb6dcaf8dd26"
+YOURTTS_THREADS="4"
+RVC_MODEL="${SCRIPT_DIR}/models/teto-rvc/Teto-UTAU-Remake/Teto-UTAU-Remake.pth"
+RVC_INDEX="${SCRIPT_DIR}/models/teto-rvc/Teto-UTAU-Remake/added_IVF718_Flat_nprobe_1_Teto-UTAU-Remake_v2.index"
+RVC_HUBERT="${SCRIPT_DIR}/models/rvc-cache/hubert_base.pt"
+RVC_MODEL_SHA256="dea8362827de0acafebc669a559ceeb0d20ec10f03aad819333fc847f3559d37"
+RVC_INDEX_SHA256="fe04547d90e6c0abfb798ec48be2270d8c57241d21efd2bdedc6078492c40967"
+LULA_RVC_MODEL="${SCRIPT_DIR}/models/lula-rvc/Lula.pth"
+LULA_RVC_INDEX="${SCRIPT_DIR}/models/lula-rvc/added_IVF502_Flat_nprobe_1_Lula_v2.index"
+LULA_RVC_MODEL_SHA256="34fa89cb8dd3daecfe5b4d68e9c685e844217c3897a094a83b401636a13e7ce8"
+LULA_RVC_INDEX_SHA256="934ec60098fbab09ea5c23f4cde7207d9adf8f90ee1a4eeada4725527978a4e8"
+RVC_HUBERT_SHA256="f54b40fd2802423a5643779c4861af1e9ee9c1564dc9d32f54f20b5ffba7db96"
+RVC_THREADS="4"
+RVC_PADDING_MS="120"
+LULA_RVC_INDEX_RATE="0.80"
+LULA_RVC_PITCH="0"
+LULA_RVC_RMS_MIX_RATE="0.25"
+LULA_RVC_PROTECT="0.33"
+LULA_TEMPO="1.0"
+
+die() {
+    printf 'Erro: %s\n' "$*" >&2
+    exit 1
+}
+
+note() {
+    printf '%s\n' "$*" >&2
+}
+
+timing_note() {
+    [[ "${VOXTYPE_TIMINGS:-0}" == 1 ]] || return 0
+    local stage="$1" started="$2" finished="$3"
+    awk -v stage="$stage" -v started="$started" -v finished="$finished" \
+        'BEGIN { printf "voxtype_timing stage=%s wall=%.3f\n", stage, finished - started > "/dev/stderr" }'
+}
+
+validate_decimal_range() {
+    local label="$1" value="$2" minimum="$3" maximum="$4"
+    [[ "$value" =~ ^[0-9]+([.][0-9]+)?$ ]] \
+        || die "$label deve ser um número entre $minimum e $maximum"
+    awk -v value="$value" -v minimum="$minimum" -v maximum="$maximum" \
+        'BEGIN { exit !(value >= minimum && value <= maximum) }' \
+        || die "$label deve ficar entre $minimum e $maximum"
+}
+
+validate_lula_settings() {
+    [[ "$LULA_RVC_PITCH" =~ ^-?[0-9]+$ ]] \
+        && ((LULA_RVC_PITCH >= -24 && LULA_RVC_PITCH <= 24)) \
+        || die "LULA_RVC_PITCH deve ficar entre -24 e 24"
+    validate_decimal_range LULA_RVC_INDEX_RATE "$LULA_RVC_INDEX_RATE" 0 1
+    validate_decimal_range LULA_RVC_RMS_MIX_RATE "$LULA_RVC_RMS_MIX_RATE" 0 1
+    validate_decimal_range LULA_RVC_PROTECT "$LULA_RVC_PROTECT" 0 0.5
+    validate_decimal_range LULA_TEMPO "$LULA_TEMPO" 0.5 2
+}
+
+validate_anime_settings() {
+    case "$ANIME_PROSODY" in
+        natural|expressive|off) ;;
+        *) die "ANIME_PROSODY inválido: $ANIME_PROSODY (use natural, expressive ou off)" ;;
+    esac
+    [[ "$ANIME_SUPPORT_VOICE" =~ ^[a-z][a-z0-9_]*$ ]] \
+        || die "ANIME_SUPPORT_VOICE contém caracteres inválidos"
+    validate_decimal_range ANIME_BLEND_WEIGHT "$ANIME_BLEND_WEIGHT" 0 0.4
+}
+
+need() {
+    command -v "$1" >/dev/null 2>&1 || die "comando necessário não encontrado: $1"
+}
+
+systemd_user_available() {
+    command -v systemd-run >/dev/null 2>&1 \
+        && systemctl --user show-environment >/dev/null 2>&1
+}
+
+load_config() {
+    [[ -r "$CONFIG_FILE" ]] || return 0
+
+    local key value
+    while IFS='=' read -r key value; do
+        [[ -n "$key" && "$key" != \#* ]] || continue
+        case "$key" in
+            DEFAULT_PROFILE) DEFAULT_PROFILE="$value" ;;
+            DEFAULT_HEAR) DEFAULT_HEAR="$value" ;;
+            ESPEAK_VOICE) ESPEAK_VOICE="$value" ;;
+            PIPER_MODEL) PIPER_MODEL="$value" ;;
+            PIPER_BIN) PIPER_BIN="$value" ;;
+            PIPER_PYTHON) PIPER_PYTHON="$value" ;;
+            KOKORO_PYTHON) KOKORO_PYTHON="$value" ;;
+            KOKORO_CACHE) KOKORO_CACHE="$value" ;;
+            KOKORO_REPO) KOKORO_REPO="$value" ;;
+            KOKORO_VOICE) KOKORO_VOICE="$value" ;;
+            KOKORO_THREADS) KOKORO_THREADS="$value" ;;
+            KOKORO_BACKEND) KOKORO_BACKEND="$value" ;;
+            KOKORO_ONNX_PYTHON) KOKORO_ONNX_PYTHON="$value" ;;
+            KOKORO_ONNX_MODEL) KOKORO_ONNX_MODEL="$value" ;;
+            KOKORO_ONNX_VOICES) KOKORO_ONNX_VOICES="$value" ;;
+            ANIME_PROSODY) ANIME_PROSODY="$value" ;;
+            ANIME_SUPPORT_VOICE) ANIME_SUPPORT_VOICE="$value" ;;
+            ANIME_BLEND_WEIGHT) ANIME_BLEND_WEIGHT="$value" ;;
+            NEURAL_CPU_AFFINITY) NEURAL_CPU_AFFINITY="$value" ;;
+            YOURTTS_PYTHON) YOURTTS_PYTHON="$value" ;;
+            YOURTTS_MODEL_DIR) YOURTTS_MODEL_DIR="$value" ;;
+            YOURTTS_REFERENCE) YOURTTS_REFERENCE="$value" ;;
+            YOURTTS_THREADS) YOURTTS_THREADS="$value" ;;
+            RVC_PYTHON) RVC_PYTHON="$value" ;;
+            RVC_MODEL) RVC_MODEL="$value" ;;
+            RVC_INDEX) RVC_INDEX="$value" ;;
+            LULA_RVC_MODEL) LULA_RVC_MODEL="$value" ;;
+            LULA_RVC_INDEX) LULA_RVC_INDEX="$value" ;;
+            RVC_HUBERT) RVC_HUBERT="$value" ;;
+            RVC_THREADS) RVC_THREADS="$value" ;;
+            RVC_PADDING_MS) RVC_PADDING_MS="$value" ;;
+            LULA_RVC_INDEX_RATE) LULA_RVC_INDEX_RATE="$value" ;;
+            LULA_RVC_PITCH) LULA_RVC_PITCH="$value" ;;
+            LULA_RVC_RMS_MIX_RATE) LULA_RVC_RMS_MIX_RATE="$value" ;;
+            LULA_RVC_PROTECT) LULA_RVC_PROTECT="$value" ;;
+            LULA_TEMPO) LULA_TEMPO="$value" ;;
+        esac
+    done < "$CONFIG_FILE"
+}
+
+prepare_runtime() {
+    mkdir -p "$RUNTIME_DIR"
+    chmod 700 "$RUNTIME_DIR"
+}
+
+sink_exists() {
+    pactl list short sinks 2>/dev/null | awk -v name="$SINK_NAME" '$2 == name { found=1 } END { exit !found }'
+}
+
+source_exists() {
+    pactl list short sources 2>/dev/null | awk -v name="$SOURCE_NAME" '$2 == name { found=1 } END { exit !found }'
+}
+
+check_audio_session() {
+    need pactl
+    pactl info >/dev/null 2>&1 || die "não foi possível acessar a sessão PipeWire/PulseAudio"
+}
+
+start_microphone() {
+    check_audio_session
+    prepare_runtime
+
+    if sink_exists && source_exists; then
+        note "$SOURCE_DESCRIPTION já está ativo."
+        return 0
+    fi
+
+    if sink_exists || source_exists; then
+        die "há uma instância parcial do VoxType; execute '$0 stop' e tente novamente"
+    fi
+
+    # PipeWire/alguns clientes podem religar uma captura existente na fonte
+    # mais nova. Guardamos as rotas atuais para que criar o VoxType nunca mude
+    # silenciosamente uma chamada que já está em andamento.
+    local routes_before sink_module source_module restored=0
+    routes_before="$(mktemp "${RUNTIME_DIR}/routes.XXXXXX")"
+    pactl list short source-outputs 2>/dev/null | awk '{ print $1, $2 }' > "$routes_before"
+
+    sink_module="$(
+        pactl load-module module-null-sink \
+            "sink_name=${SINK_NAME}" \
+            "sink_properties=device.description='${SINK_DESCRIPTION}'" \
+            rate=48000 channels=2 channel_map=front-left,front-right
+    )" || {
+        rm -f -- "$routes_before"
+        die "não foi possível criar o barramento virtual"
+    }
+
+    if ! source_module="$(
+        pactl load-module module-remap-source \
+            "master=${SINK_NAME}.monitor" \
+            "source_name=${SOURCE_NAME}" \
+            "source_properties=device.description='${SOURCE_DESCRIPTION}'" \
+            channels=2 channel_map=front-left,front-right \
+            master_channel_map=front-left,front-right remix=no
+    )"; then
+        pactl unload-module "$sink_module" >/dev/null 2>&1 || true
+        rm -f -- "$routes_before"
+        die "não foi possível expor o microfone virtual"
+    fi
+
+    {
+        printf 'sink_module=%s\n' "$sink_module"
+        printf 'source_module=%s\n' "$source_module"
+    } > "$STATE_FILE"
+    chmod 600 "$STATE_FILE"
+
+    local stream_index previous_source current_source
+    while read -r stream_index previous_source; do
+        [[ -n "$stream_index" && -n "$previous_source" ]] || continue
+        current_source="$(
+            pactl list short source-outputs 2>/dev/null \
+                | awk -v wanted="$stream_index" '$1 == wanted { print $2; exit }'
+        )"
+        if [[ -n "$current_source" && "$current_source" != "$previous_source" ]]; then
+            if pactl move-source-output "$stream_index" "$previous_source" >/dev/null 2>&1; then
+                restored=$((restored + 1))
+            fi
+        fi
+    done < "$routes_before"
+    rm -f -- "$routes_before"
+
+    note "$SOURCE_DESCRIPTION criado. Se um aplicativo já estava aberto, reabra a lista de microfones."
+    if ((restored > 0)); then
+        note "$restored captura(s) ativa(s) foram mantidas no microfone anterior."
+    fi
+}
+
+read_state_value() {
+    local wanted="$1"
+    [[ -r "$STATE_FILE" ]] || return 1
+    sed -n "s/^${wanted}=//p" "$STATE_FILE" | head -n 1
+}
+
+stop_microphone() {
+    check_audio_session
+
+    if [[ ! -r "$STATE_FILE" ]]; then
+        if sink_exists || source_exists; then
+            die "o dispositivo existe, mas não pertence ao estado desta execução; não vou removê-lo automaticamente"
+        fi
+        stop_neural_daemons
+        note "$SOURCE_DESCRIPTION já está parado."
+        return 0
+    fi
+
+    local source_module sink_module
+    source_module="$(read_state_value source_module || true)"
+    sink_module="$(read_state_value sink_module || true)"
+
+    [[ -z "$source_module" ]] || pactl unload-module "$source_module" >/dev/null 2>&1 || true
+    [[ -z "$sink_module" ]] || pactl unload-module "$sink_module" >/dev/null 2>&1 || true
+
+    rm -f -- "$STATE_FILE"
+
+    if sink_exists || source_exists; then
+        die "a sessão de áudio não removeu todos os nós do VoxType"
+    fi
+    stop_neural_daemons
+    note "$SOURCE_DESCRIPTION removido."
+}
+
+show_status() {
+    check_audio_session
+
+    if sink_exists && source_exists; then
+        printf 'ativo\n'
+        pactl list short sources | awk -v name="$SOURCE_NAME" '$2 == name { print "microfone:", $2, "| estado:", $NF }'
+        pactl list short sinks | awk -v name="$SINK_NAME" '$2 == name { print "barramento:", $2, "| estado:", $NF }'
+    elif sink_exists || source_exists; then
+        printf 'parcial/inconsistente\n'
+        return 2
+    else
+        printf 'parado\n'
+        return 1
+    fi
+}
+
+profile_is_valid() {
+    case "$1" in
+        clara|bot|robo|radio|humana|anime|teto|lula|chines) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+print_profiles() {
+    cat <<'EOF'
+clara   - fala local limpa e fácil de entender
+bot     - voz sintética suave
+robo    - efeito eletrônico forte
+radio   - comunicação estreita, estilo rádio
+humana  - voz neural brasileira Piper; sem modelo usa a voz clara
+anime   - Alpha japonesa pura, com pausas e soltura vocal naturais
+teto    - Alpha convertida ao timbre UTAU da Teto usado no meme de referência
+lula    - paródia sintética masculina convertida ao timbre de meme do Lula
+chines  - voz do meme Sabedoria Chinesa clonada localmente do vídeo de referência
+EOF
+}
+
+resolve_piper_bin() {
+    if [[ -n "$PIPER_BIN" && -x "$PIPER_BIN" ]]; then
+        printf '%s\n' "$PIPER_BIN"
+        return 0
+    fi
+    command -v piper 2>/dev/null || return 1
+}
+
+resolve_piper_python() {
+    if [[ -n "$PIPER_PYTHON" && -x "$PIPER_PYTHON" ]]; then
+        printf '%s\n' "$PIPER_PYTHON"
+        return 0
+    fi
+    if [[ -n "$PIPER_BIN" ]]; then
+        local neighboring_python
+        neighboring_python="$(dirname "$PIPER_BIN")/python"
+        if [[ -x "$neighboring_python" ]]; then
+            printf '%s\n' "$neighboring_python"
+            return 0
+        fi
+    fi
+    command -v python3 2>/dev/null || return 1
+}
+
+piper_daemon_alive() {
+    local python_cmd="$1"
+    [[ -S "$PIPER_SOCKET" ]] || return 1
+    "$python_cmd" "$PIPER_DAEMON_SCRIPT" ping --socket "$PIPER_SOCKET" >/dev/null 2>&1
+}
+
+stop_piper_daemon() {
+    local python_cmd pid=""
+    python_cmd="$(resolve_piper_python || true)"
+    [[ -z "$python_cmd" || ! -S "$PIPER_SOCKET" ]] \
+        || "$python_cmd" "$PIPER_DAEMON_SCRIPT" stop --socket "$PIPER_SOCKET" >/dev/null 2>&1 \
+        || true
+
+    [[ ! -r "$PIPER_PID_FILE" ]] || pid="$(< "$PIPER_PID_FILE")"
+    if [[ "$pid" =~ ^[0-9]+$ ]]; then
+        local attempt
+        for attempt in {1..30}; do
+            kill -0 "$pid" 2>/dev/null || break
+            sleep 0.05
+        done
+    fi
+    systemctl --user stop "$PIPER_UNIT" >/dev/null 2>&1 || true
+    rm -f -- "$PIPER_SOCKET" "$PIPER_PID_FILE" "$PIPER_MODEL_FILE"
+}
+
+resolve_kokoro_python() {
+    local wanted_python="$KOKORO_PYTHON"
+    [[ "$KOKORO_BACKEND" != onnx ]] || wanted_python="$KOKORO_ONNX_PYTHON"
+    if [[ -n "$wanted_python" && -x "$wanted_python" ]]; then
+        printf '%s\n' "$wanted_python"
+        return 0
+    fi
+    return 1
+}
+
+kokoro_daemon_alive() {
+    local python_cmd="$1"
+    [[ -S "$KOKORO_SOCKET" ]] || return 1
+    "$python_cmd" "$KOKORO_DAEMON_SCRIPT" ping --socket "$KOKORO_SOCKET" >/dev/null 2>&1
+}
+
+stop_kokoro_daemon() {
+    local python_cmd pid=""
+    python_cmd="$(resolve_kokoro_python || true)"
+    [[ -z "$python_cmd" || ! -S "$KOKORO_SOCKET" ]] \
+        || "$python_cmd" "$KOKORO_DAEMON_SCRIPT" stop --socket "$KOKORO_SOCKET" >/dev/null 2>&1 \
+        || true
+
+    [[ ! -r "$KOKORO_PID_FILE" ]] || pid="$(< "$KOKORO_PID_FILE")"
+    if [[ "$pid" =~ ^[0-9]+$ ]]; then
+        local attempt
+        for attempt in {1..60}; do
+            kill -0 "$pid" 2>/dev/null || break
+            sleep 0.05
+        done
+    fi
+    systemctl --user stop "$KOKORO_UNIT" >/dev/null 2>&1 || true
+    rm -f -- "$KOKORO_SOCKET" "$KOKORO_PID_FILE" "$KOKORO_CONFIG_FILE"
+}
+
+resolve_rvc_python() {
+    if [[ -n "$RVC_PYTHON" && -x "$RVC_PYTHON" ]]; then
+        printf '%s\n' "$RVC_PYTHON"
+        return 0
+    fi
+    return 1
+}
+
+rvc_daemon_alive() {
+    local python_cmd="$1"
+    [[ -S "$RVC_SOCKET" ]] || return 1
+    "$python_cmd" "$RVC_DAEMON_SCRIPT" ping --socket "$RVC_SOCKET" >/dev/null 2>&1
+}
+
+stop_rvc_daemon() {
+    local python_cmd pid=""
+    python_cmd="$(resolve_rvc_python || true)"
+    [[ -z "$python_cmd" || ! -S "$RVC_SOCKET" ]] \
+        || "$python_cmd" "$RVC_DAEMON_SCRIPT" stop --socket "$RVC_SOCKET" >/dev/null 2>&1 \
+        || true
+
+    [[ ! -r "$RVC_PID_FILE" ]] || pid="$(< "$RVC_PID_FILE")"
+    if [[ "$pid" =~ ^[0-9]+$ ]]; then
+        local attempt
+        for attempt in {1..120}; do
+            kill -0 "$pid" 2>/dev/null || break
+            sleep 0.05
+        done
+    fi
+    systemctl --user stop "$RVC_UNIT" >/dev/null 2>&1 || true
+    rm -f -- "$RVC_SOCKET" "$RVC_PID_FILE" "$RVC_CONFIG_FILE"
+}
+
+resolve_yourtts_python() {
+    if [[ -n "$YOURTTS_PYTHON" && -x "$YOURTTS_PYTHON" ]]; then
+        printf '%s\n' "$YOURTTS_PYTHON"
+        return 0
+    fi
+    return 1
+}
+
+yourtts_daemon_alive() {
+    local python_cmd="$1"
+    [[ -S "$YOURTTS_SOCKET" ]] || return 1
+    "$python_cmd" "$YOURTTS_DAEMON_SCRIPT" ping --socket "$YOURTTS_SOCKET" >/dev/null 2>&1
+}
+
+stop_yourtts_daemon() {
+    local python_cmd pid=""
+    python_cmd="$(resolve_yourtts_python || true)"
+    [[ -z "$python_cmd" || ! -S "$YOURTTS_SOCKET" ]] \
+        || "$python_cmd" "$YOURTTS_DAEMON_SCRIPT" stop --socket "$YOURTTS_SOCKET" >/dev/null 2>&1 \
+        || true
+
+    [[ ! -r "$YOURTTS_PID_FILE" ]] || pid="$(< "$YOURTTS_PID_FILE")"
+    if [[ "$pid" =~ ^[0-9]+$ ]]; then
+        local attempt
+        for attempt in {1..120}; do
+            kill -0 "$pid" 2>/dev/null || break
+            sleep 0.05
+        done
+    fi
+    systemctl --user stop "$YOURTTS_UNIT" >/dev/null 2>&1 || true
+    rm -f -- "$YOURTTS_SOCKET" "$YOURTTS_PID_FILE" "$YOURTTS_CONFIG_FILE"
+}
+
+stop_neural_daemons() {
+    stop_piper_daemon
+    stop_kokoro_daemon
+    stop_rvc_daemon
+    stop_yourtts_daemon
+}
+
+ensure_yourtts_daemon() {
+    local python_cmd configured="" wanted pid attempt
+    python_cmd="$(resolve_yourtts_python || true)"
+    [[ -n "$python_cmd" ]] || die "ambiente YourTTS não encontrado: $YOURTTS_PYTHON"
+    [[ -f "$YOURTTS_DAEMON_SCRIPT" ]] || die "daemon YourTTS não encontrado: $YOURTTS_DAEMON_SCRIPT"
+    [[ -f "$YOURTTS_MODEL_DIR/model_file.pth" ]] \
+        || die "modelo YourTTS não encontrado: $YOURTTS_MODEL_DIR/model_file.pth"
+    [[ -f "$YOURTTS_MODEL_DIR/model_se.pth" ]] \
+        || die "encoder YourTTS não encontrado: $YOURTTS_MODEL_DIR/model_se.pth"
+    [[ -f "$YOURTTS_MODEL_DIR/config.json" ]] \
+        || die "configuração YourTTS não encontrada: $YOURTTS_MODEL_DIR/config.json"
+    [[ -f "$YOURTTS_REFERENCE" ]] || die "referência chines não encontrada: $YOURTTS_REFERENCE"
+    [[ "$YOURTTS_THREADS" =~ ^[1-9][0-9]*$ ]] \
+        || die "YOURTTS_THREADS deve ser um inteiro positivo"
+    need taskset
+    prepare_runtime
+
+    wanted="chines-v2|${YOURTTS_MODEL_DIR}|${YOURTTS_REFERENCE}|${YOURTTS_MODEL_SHA256}|${YOURTTS_CONFIG_SHA256}|${YOURTTS_ENCODER_SHA256}|${YOURTTS_ENCODER_CONFIG_SHA256}|${YOURTTS_SPEAKERS_SHA256}|${YOURTTS_LANGUAGE_IDS_SHA256}|${YOURTTS_REFERENCE_SHA256}|${YOURTTS_THREADS}|${NEURAL_CPU_AFFINITY}"
+    [[ ! -r "$YOURTTS_CONFIG_FILE" ]] || configured="$(< "$YOURTTS_CONFIG_FILE")"
+    if yourtts_daemon_alive "$python_cmd"; then
+        if [[ "$configured" == "$wanted" ]]; then
+            return 0
+        fi
+        stop_yourtts_daemon
+    elif [[ -r "$YOURTTS_PID_FILE" ]]; then
+        pid="$(< "$YOURTTS_PID_FILE")"
+        if [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null; then
+            die "o motor YourTTS está ativo, mas não respondeu; veja $YOURTTS_LOG_FILE"
+        fi
+        rm -f -- "$YOURTTS_SOCKET" "$YOURTTS_PID_FILE" "$YOURTTS_CONFIG_FILE"
+    else
+        rm -f -- "$YOURTTS_SOCKET" "$YOURTTS_CONFIG_FILE"
+    fi
+
+    : > "$YOURTTS_LOG_FILE"
+    if systemd_user_available; then
+        systemd-run --user --unit="$YOURTTS_UNIT" --collect --quiet \
+            -p MemorySwapMax=0 -p CPUWeight=180 \
+            -p "StandardOutput=append:$YOURTTS_LOG_FILE" \
+            -p "StandardError=append:$YOURTTS_LOG_FILE" \
+            --setenv="OMP_NUM_THREADS=$YOURTTS_THREADS" \
+            --setenv="MKL_NUM_THREADS=$YOURTTS_THREADS" \
+            --setenv=HF_HUB_OFFLINE=1 --setenv=TRANSFORMERS_OFFLINE=1 \
+            taskset -c "$NEURAL_CPU_AFFINITY" \
+            "$python_cmd" "$YOURTTS_DAEMON_SCRIPT" serve \
+            --socket "$YOURTTS_SOCKET" --model-dir "$YOURTTS_MODEL_DIR" \
+            --reference "$YOURTTS_REFERENCE" \
+            --model-sha256 "$YOURTTS_MODEL_SHA256" \
+            --config-sha256 "$YOURTTS_CONFIG_SHA256" \
+            --encoder-sha256 "$YOURTTS_ENCODER_SHA256" \
+            --encoder-config-sha256 "$YOURTTS_ENCODER_CONFIG_SHA256" \
+            --speakers-sha256 "$YOURTTS_SPEAKERS_SHA256" \
+            --language-ids-sha256 "$YOURTTS_LANGUAGE_IDS_SHA256" \
+            --reference-sha256 "$YOURTTS_REFERENCE_SHA256" \
+            --threads "$YOURTTS_THREADS"
+        for attempt in {1..100}; do
+            pid="$(systemctl --user show "$YOURTTS_UNIT" -p MainPID --value 2>/dev/null || true)"
+            [[ "$pid" =~ ^[1-9][0-9]*$ ]] && break
+            sleep 0.02
+        done
+    else
+        nohup env OMP_NUM_THREADS="$YOURTTS_THREADS" MKL_NUM_THREADS="$YOURTTS_THREADS" \
+            HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 \
+            taskset -c "$NEURAL_CPU_AFFINITY" \
+            "$python_cmd" "$YOURTTS_DAEMON_SCRIPT" serve \
+            --socket "$YOURTTS_SOCKET" --model-dir "$YOURTTS_MODEL_DIR" \
+            --reference "$YOURTTS_REFERENCE" \
+            --model-sha256 "$YOURTTS_MODEL_SHA256" \
+            --config-sha256 "$YOURTTS_CONFIG_SHA256" \
+            --encoder-sha256 "$YOURTTS_ENCODER_SHA256" \
+            --encoder-config-sha256 "$YOURTTS_ENCODER_CONFIG_SHA256" \
+            --speakers-sha256 "$YOURTTS_SPEAKERS_SHA256" \
+            --language-ids-sha256 "$YOURTTS_LANGUAGE_IDS_SHA256" \
+            --reference-sha256 "$YOURTTS_REFERENCE_SHA256" \
+            --threads "$YOURTTS_THREADS" \
+            > "$YOURTTS_LOG_FILE" 2>&1 < /dev/null 9>&- &
+        pid=$!
+    fi
+    [[ "$pid" =~ ^[1-9][0-9]*$ ]] || die "o gerenciador não informou o PID do YourTTS"
+    printf '%s\n' "$pid" > "$YOURTTS_PID_FILE"
+    printf '%s\n' "$wanted" > "$YOURTTS_CONFIG_FILE"
+    chmod 600 "$YOURTTS_PID_FILE" "$YOURTTS_CONFIG_FILE" "$YOURTTS_LOG_FILE"
+
+    for attempt in {1..1200}; do
+        if yourtts_daemon_alive "$python_cmd"; then
+            return 0
+        fi
+        if ! kill -0 "$pid" 2>/dev/null; then
+            break
+        fi
+        sleep 0.05
+    done
+    die "o motor YourTTS não iniciou; veja $YOURTTS_LOG_FILE"
+}
+
+ensure_kokoro_daemon() {
+    local python_cmd configured="" wanted pid attempt
+    local -a backend_args=()
+    python_cmd="$(resolve_kokoro_python || true)"
+    [[ -n "$python_cmd" ]] || die "ambiente Kokoro não encontrado: $KOKORO_PYTHON"
+    [[ -f "$KOKORO_DAEMON_SCRIPT" ]] || die "daemon Kokoro não encontrado: $KOKORO_DAEMON_SCRIPT"
+    case "$KOKORO_BACKEND" in
+        onnx)
+            [[ -f "$KOKORO_ONNX_MODEL" ]] || die "modelo Kokoro ONNX não encontrado: $KOKORO_ONNX_MODEL"
+            [[ -f "$KOKORO_ONNX_VOICES" ]] || die "vozes Kokoro ONNX não encontradas: $KOKORO_ONNX_VOICES"
+            backend_args=(
+                --backend onnx --model "$KOKORO_ONNX_MODEL"
+                --voices "$KOKORO_ONNX_VOICES"
+                --model-sha256 "$KOKORO_ONNX_MODEL_SHA256"
+                --voices-sha256 "$KOKORO_ONNX_VOICES_SHA256"
+            )
+            ;;
+        torch)
+            [[ -d "$KOKORO_CACHE" ]] || die "cache local Kokoro não encontrado: $KOKORO_CACHE"
+            backend_args=(--backend torch)
+            ;;
+        *) die "KOKORO_BACKEND inválido: $KOKORO_BACKEND" ;;
+    esac
+    [[ "$KOKORO_THREADS" =~ ^[1-9][0-9]*$ ]] || die "KOKORO_THREADS deve ser um inteiro positivo"
+    need taskset
+    prepare_runtime
+
+    wanted="prosody-v7|${KOKORO_BACKEND}|${KOKORO_REPO}|${KOKORO_VOICE}|${ANIME_SUPPORT_VOICE}|${KOKORO_THREADS}|${KOKORO_ONNX_MODEL}|${KOKORO_ONNX_VOICES}|${NEURAL_CPU_AFFINITY}"
+    [[ ! -r "$KOKORO_CONFIG_FILE" ]] || configured="$(< "$KOKORO_CONFIG_FILE")"
+    if kokoro_daemon_alive "$python_cmd"; then
+        if [[ "$configured" == "$wanted" ]]; then
+            return 0
+        fi
+        stop_kokoro_daemon
+    elif [[ -r "$KOKORO_PID_FILE" ]]; then
+        pid="$(< "$KOKORO_PID_FILE")"
+        if [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null; then
+            die "o motor Kokoro está ativo, mas não respondeu; veja $KOKORO_LOG_FILE"
+        fi
+        rm -f -- "$KOKORO_SOCKET" "$KOKORO_PID_FILE" "$KOKORO_CONFIG_FILE"
+    else
+        rm -f -- "$KOKORO_SOCKET" "$KOKORO_CONFIG_FILE"
+    fi
+
+    : > "$KOKORO_LOG_FILE"
+    if systemd_user_available; then
+        systemd-run --user --unit="$KOKORO_UNIT" --collect --quiet \
+            -p MemorySwapMax=0 -p CPUWeight=200 \
+            -p "StandardOutput=append:$KOKORO_LOG_FILE" \
+            -p "StandardError=append:$KOKORO_LOG_FILE" \
+            --setenv="HF_HOME=$KOKORO_CACHE" --setenv=HF_HUB_OFFLINE=1 \
+            --setenv="OMP_NUM_THREADS=$KOKORO_THREADS" \
+            taskset -c "$NEURAL_CPU_AFFINITY" \
+            "$python_cmd" "$KOKORO_DAEMON_SCRIPT" serve \
+            --socket "$KOKORO_SOCKET" --repo "$KOKORO_REPO" \
+            --voice "$KOKORO_VOICE" --threads "$KOKORO_THREADS" \
+            --support-voice "$ANIME_SUPPORT_VOICE" \
+            "${backend_args[@]}"
+        for attempt in {1..100}; do
+            pid="$(systemctl --user show "$KOKORO_UNIT" -p MainPID --value 2>/dev/null || true)"
+            [[ "$pid" =~ ^[1-9][0-9]*$ ]] && break
+            sleep 0.02
+        done
+    else
+        nohup env HF_HOME="$KOKORO_CACHE" HF_HUB_OFFLINE=1 \
+            OMP_NUM_THREADS="$KOKORO_THREADS" \
+            taskset -c "$NEURAL_CPU_AFFINITY" \
+            "$python_cmd" "$KOKORO_DAEMON_SCRIPT" serve \
+            --socket "$KOKORO_SOCKET" --repo "$KOKORO_REPO" \
+            --voice "$KOKORO_VOICE" --threads "$KOKORO_THREADS" \
+            --support-voice "$ANIME_SUPPORT_VOICE" \
+            "${backend_args[@]}" \
+            > "$KOKORO_LOG_FILE" 2>&1 < /dev/null 9>&- &
+        pid=$!
+    fi
+    [[ "$pid" =~ ^[1-9][0-9]*$ ]] || die "o gerenciador não informou o PID do Kokoro"
+    printf '%s\n' "$pid" > "$KOKORO_PID_FILE"
+    printf '%s\n' "$wanted" > "$KOKORO_CONFIG_FILE"
+    chmod 600 "$KOKORO_PID_FILE" "$KOKORO_CONFIG_FILE" "$KOKORO_LOG_FILE"
+
+    for attempt in {1..1200}; do
+        if kokoro_daemon_alive "$python_cmd"; then
+            return 0
+        fi
+        if ! kill -0 "$pid" 2>/dev/null; then
+            break
+        fi
+        sleep 0.05
+    done
+    die "o motor Kokoro não iniciou; veja $KOKORO_LOG_FILE"
+}
+
+ensure_rvc_daemon() {
+    local python_cmd configured="" wanted pid attempt
+    python_cmd="$(resolve_rvc_python || true)"
+    [[ -n "$python_cmd" ]] || die "ambiente RVC não encontrado: $RVC_PYTHON"
+    [[ -f "$RVC_DAEMON_SCRIPT" ]] || die "daemon RVC não encontrado: $RVC_DAEMON_SCRIPT"
+    [[ -f "$RVC_MODEL" ]] || die "modelo Teto não encontrado: $RVC_MODEL"
+    [[ -f "$RVC_INDEX" ]] || die "índice Teto não encontrado: $RVC_INDEX"
+    [[ -f "$LULA_RVC_MODEL" ]] || die "modelo Lula não encontrado: $LULA_RVC_MODEL"
+    [[ -f "$LULA_RVC_INDEX" ]] || die "índice Lula não encontrado: $LULA_RVC_INDEX"
+    [[ -f "$RVC_HUBERT" ]] || die "HuBERT não encontrado: $RVC_HUBERT"
+    [[ "$RVC_THREADS" =~ ^[1-9][0-9]*$ ]] || die "RVC_THREADS deve ser um inteiro positivo"
+    [[ "$RVC_PADDING_MS" =~ ^[1-9][0-9]*$ ]] || die "RVC_PADDING_MS deve ser um inteiro positivo"
+    need taskset
+    prepare_runtime
+
+    wanted="multiprofile-v1|${RVC_MODEL}|${RVC_INDEX}|${RVC_MODEL_SHA256}|${RVC_INDEX_SHA256}|${LULA_RVC_MODEL}|${LULA_RVC_INDEX}|${LULA_RVC_MODEL_SHA256}|${LULA_RVC_INDEX_SHA256}|${RVC_HUBERT}|${RVC_THREADS}|${NEURAL_CPU_AFFINITY}"
+    [[ ! -r "$RVC_CONFIG_FILE" ]] || configured="$(< "$RVC_CONFIG_FILE")"
+    if rvc_daemon_alive "$python_cmd"; then
+        if [[ "$configured" == "$wanted" ]]; then
+            return 0
+        fi
+        stop_rvc_daemon
+    elif [[ -r "$RVC_PID_FILE" ]]; then
+        pid="$(< "$RVC_PID_FILE")"
+        if [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null; then
+            die "o conversor RVC está ativo, mas não respondeu; veja $RVC_LOG_FILE"
+        fi
+        rm -f -- "$RVC_SOCKET" "$RVC_PID_FILE" "$RVC_CONFIG_FILE"
+    else
+        rm -f -- "$RVC_SOCKET" "$RVC_CONFIG_FILE"
+    fi
+
+    : > "$RVC_LOG_FILE"
+    if systemd_user_available; then
+        systemd-run --user --unit="$RVC_UNIT" --collect --quiet \
+            -p MemorySwapMax=0 -p CPUWeight=200 \
+            -p "StandardOutput=append:$RVC_LOG_FILE" \
+            -p "StandardError=append:$RVC_LOG_FILE" \
+            --setenv="OMP_NUM_THREADS=$RVC_THREADS" \
+            --setenv="MKL_NUM_THREADS=$RVC_THREADS" \
+            taskset -c "$NEURAL_CPU_AFFINITY" \
+            "$python_cmd" "$RVC_DAEMON_SCRIPT" serve \
+            --socket "$RVC_SOCKET" \
+            --profile teto "$RVC_MODEL" "$RVC_INDEX" "$RVC_MODEL_SHA256" "$RVC_INDEX_SHA256" \
+            --profile lula "$LULA_RVC_MODEL" "$LULA_RVC_INDEX" "$LULA_RVC_MODEL_SHA256" "$LULA_RVC_INDEX_SHA256" \
+            --hubert "$RVC_HUBERT" --hubert-sha256 "$RVC_HUBERT_SHA256" \
+            --threads "$RVC_THREADS"
+        for attempt in {1..100}; do
+            pid="$(systemctl --user show "$RVC_UNIT" -p MainPID --value 2>/dev/null || true)"
+            [[ "$pid" =~ ^[1-9][0-9]*$ ]] && break
+            sleep 0.02
+        done
+    else
+        nohup env OMP_NUM_THREADS="$RVC_THREADS" MKL_NUM_THREADS="$RVC_THREADS" \
+            taskset -c "$NEURAL_CPU_AFFINITY" \
+            "$python_cmd" "$RVC_DAEMON_SCRIPT" serve \
+            --socket "$RVC_SOCKET" \
+            --profile teto "$RVC_MODEL" "$RVC_INDEX" "$RVC_MODEL_SHA256" "$RVC_INDEX_SHA256" \
+            --profile lula "$LULA_RVC_MODEL" "$LULA_RVC_INDEX" "$LULA_RVC_MODEL_SHA256" "$LULA_RVC_INDEX_SHA256" \
+            --hubert "$RVC_HUBERT" --hubert-sha256 "$RVC_HUBERT_SHA256" \
+            --threads "$RVC_THREADS" \
+            > "$RVC_LOG_FILE" 2>&1 < /dev/null 9>&- &
+        pid=$!
+    fi
+    [[ "$pid" =~ ^[1-9][0-9]*$ ]] || die "o gerenciador não informou o PID do RVC"
+    printf '%s\n' "$pid" > "$RVC_PID_FILE"
+    printf '%s\n' "$wanted" > "$RVC_CONFIG_FILE"
+    chmod 600 "$RVC_PID_FILE" "$RVC_CONFIG_FILE" "$RVC_LOG_FILE"
+
+    for attempt in {1..2400}; do
+        if rvc_daemon_alive "$python_cmd"; then
+            return 0
+        fi
+        if ! kill -0 "$pid" 2>/dev/null; then
+            break
+        fi
+        sleep 0.05
+    done
+    die "o conversor RVC não iniciou; veja $RVC_LOG_FILE"
+}
+
+ensure_piper_daemon() {
+    local python_cmd configured_model="" wanted pid attempt
+    python_cmd="$(resolve_piper_python || true)"
+    [[ -n "$python_cmd" ]] || die "Python do ambiente Piper não foi encontrado"
+    [[ -f "$PIPER_DAEMON_SCRIPT" ]] || die "daemon Piper não encontrado: $PIPER_DAEMON_SCRIPT"
+    need taskset
+    prepare_runtime
+
+    wanted="noswap-v1|${PIPER_MODEL}|${NEURAL_CPU_AFFINITY}"
+    [[ ! -r "$PIPER_MODEL_FILE" ]] || configured_model="$(< "$PIPER_MODEL_FILE")"
+    if piper_daemon_alive "$python_cmd"; then
+        if [[ "$configured_model" == "$wanted" ]]; then
+            return 0
+        fi
+        stop_piper_daemon
+    elif [[ -r "$PIPER_PID_FILE" ]]; then
+        pid="$(< "$PIPER_PID_FILE")"
+        if [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null; then
+            die "o motor Piper está ativo, mas não respondeu; veja $PIPER_LOG_FILE"
+        fi
+        rm -f -- "$PIPER_SOCKET" "$PIPER_PID_FILE" "$PIPER_MODEL_FILE"
+    else
+        rm -f -- "$PIPER_SOCKET" "$PIPER_MODEL_FILE"
+    fi
+
+    : > "$PIPER_LOG_FILE"
+    if systemd_user_available; then
+        systemd-run --user --unit="$PIPER_UNIT" --collect --quiet \
+            -p MemorySwapMax=0 -p CPUWeight=150 \
+            -p "StandardOutput=append:$PIPER_LOG_FILE" \
+            -p "StandardError=append:$PIPER_LOG_FILE" \
+            --setenv=OMP_NUM_THREADS=4 \
+            taskset -c "$NEURAL_CPU_AFFINITY" \
+            "$python_cmd" "$PIPER_DAEMON_SCRIPT" serve \
+            --socket "$PIPER_SOCKET" --model "$PIPER_MODEL"
+        for attempt in {1..100}; do
+            pid="$(systemctl --user show "$PIPER_UNIT" -p MainPID --value 2>/dev/null || true)"
+            [[ "$pid" =~ ^[1-9][0-9]*$ ]] && break
+            sleep 0.02
+        done
+    else
+        nohup env OMP_NUM_THREADS=4 taskset -c "$NEURAL_CPU_AFFINITY" \
+            "$python_cmd" "$PIPER_DAEMON_SCRIPT" serve \
+            --socket "$PIPER_SOCKET" --model "$PIPER_MODEL" \
+            > "$PIPER_LOG_FILE" 2>&1 < /dev/null 9>&- &
+        pid=$!
+    fi
+    [[ "$pid" =~ ^[1-9][0-9]*$ ]] || die "o gerenciador não informou o PID do Piper"
+    printf '%s\n' "$pid" > "$PIPER_PID_FILE"
+    printf '%s\n' "$wanted" > "$PIPER_MODEL_FILE"
+    chmod 600 "$PIPER_PID_FILE" "$PIPER_MODEL_FILE" "$PIPER_LOG_FILE"
+
+    for attempt in {1..100}; do
+        if piper_daemon_alive "$python_cmd"; then
+            return 0
+        fi
+        if ! kill -0 "$pid" 2>/dev/null; then
+            break
+        fi
+        sleep 0.05
+    done
+    die "o motor Piper não iniciou; veja $PIPER_LOG_FILE"
+}
+
+daemon_control() {
+    local action="${1:-status}" target="${2:-all}" python_cmd="" active=0
+    (($# <= 2)) || die "uso: $0 daemon [start|stop|status] [piper|kokoro|rvc|yourtts|all]"
+    case "$target" in piper|kokoro|rvc|yourtts|all) ;; *) die "motor inválido: $target" ;; esac
+    case "$action" in
+        start)
+            if [[ "$target" == piper || "$target" == all ]]; then
+                [[ -n "$PIPER_MODEL" && -f "$PIPER_MODEL" ]] || die "modelo Piper não configurado"
+                ensure_piper_daemon
+            fi
+            [[ "$target" != kokoro && "$target" != all ]] || ensure_kokoro_daemon
+            [[ "$target" != rvc && "$target" != all ]] || ensure_rvc_daemon
+            [[ "$target" != yourtts && "$target" != all ]] || ensure_yourtts_daemon
+            note "Motor neural carregado: $target."
+            ;;
+        stop)
+            [[ "$target" != piper && "$target" != all ]] || stop_piper_daemon
+            [[ "$target" != kokoro && "$target" != all ]] || stop_kokoro_daemon
+            [[ "$target" != rvc && "$target" != all ]] || stop_rvc_daemon
+            [[ "$target" != yourtts && "$target" != all ]] || stop_yourtts_daemon
+            note "Motor neural parado: $target."
+            ;;
+        status)
+            if [[ "$target" == piper || "$target" == all ]]; then
+                python_cmd="$(resolve_piper_python || true)"
+                if [[ -n "$python_cmd" ]] && piper_daemon_alive "$python_cmd"; then
+                    printf 'piper: ativo\n'
+                    active=1
+                else
+                    printf 'piper: parado\n'
+                fi
+            fi
+            if [[ "$target" == kokoro || "$target" == all ]]; then
+                python_cmd="$(resolve_kokoro_python || true)"
+                if [[ -n "$python_cmd" ]] && kokoro_daemon_alive "$python_cmd"; then
+                    printf 'kokoro: ativo\n'
+                    active=1
+                else
+                    printf 'kokoro: parado\n'
+                fi
+            fi
+            if [[ "$target" == rvc || "$target" == all ]]; then
+                python_cmd="$(resolve_rvc_python || true)"
+                if [[ -n "$python_cmd" ]] && rvc_daemon_alive "$python_cmd"; then
+                    printf 'rvc/teto+lula: ativo\n'
+                    active=1
+                else
+                    printf 'rvc/teto+lula: parado\n'
+                fi
+            fi
+            if [[ "$target" == yourtts || "$target" == all ]]; then
+                python_cmd="$(resolve_yourtts_python || true)"
+                if [[ -n "$python_cmd" ]] && yourtts_daemon_alive "$python_cmd"; then
+                    printf 'yourtts/chines: ativo\n'
+                    active=1
+                else
+                    printf 'yourtts/chines: parado\n'
+                fi
+            fi
+            ((active == 1)) || return 1
+            ;;
+        *) die "ação de daemon inválida: $action" ;;
+    esac
+}
+
+find_source_outputs_by_app() {
+    local app_name="${1,,}"
+    pactl list source-outputs | awk -v wanted="$app_name" '
+        function emit() {
+            if (stream_index != "" && matched) print stream_index
+        }
+        /^Source Output #[0-9]+/ {
+            emit()
+            stream_index=$3
+            sub(/^#/, "", stream_index)
+            matched=0
+            next
+        }
+        /application\.name =|application\.process\.binary =/ {
+            if (index(tolower($0), wanted) > 0) matched=1
+        }
+        END { emit() }
+    '
+}
+
+choose_physical_source() {
+    local candidate
+    candidate="$(pactl get-default-source 2>/dev/null || true)"
+    if [[ -n "$candidate" && "$candidate" != "$SOURCE_NAME" && "$candidate" != *.monitor ]]; then
+        printf '%s\n' "$candidate"
+        return 0
+    fi
+
+    pactl list short sources | awk -v virtual="$SOURCE_NAME" '
+        $2 != virtual && $2 !~ /\.monitor$/ {
+            if (first == "") first=$2
+            if ($NF == "RUNNING") { print $2; found=1; exit }
+        }
+        END { if (!found && first != "") print first }
+    '
+}
+
+connect_application() {
+    local app_name="${1:-discord}"
+    (($# <= 1)) || die "uso: $0 connect [aplicativo]"
+    start_microphone
+
+    local -a stream_indexes=()
+    mapfile -t stream_indexes < <(find_source_outputs_by_app "$app_name")
+    ((${#stream_indexes[@]} > 0)) || die "nenhuma captura ativa encontrada para: $app_name"
+
+    local stream_index moved=0
+    for stream_index in "${stream_indexes[@]}"; do
+        if pactl move-source-output "$stream_index" "$SOURCE_NAME"; then
+            moved=$((moved + 1))
+        fi
+    done
+    note "$moved captura(s) de '$app_name' conectada(s) ao $SOURCE_DESCRIPTION."
+}
+
+disconnect_application() {
+    local app_name="${1:-discord}" target_source
+    (($# <= 1)) || die "uso: $0 disconnect [aplicativo]"
+    check_audio_session
+    target_source="$(choose_physical_source)"
+    [[ -n "$target_source" ]] || die "nenhum microfone físico disponível"
+
+    local -a stream_indexes=()
+    mapfile -t stream_indexes < <(find_source_outputs_by_app "$app_name")
+    ((${#stream_indexes[@]} > 0)) || die "nenhuma captura ativa encontrada para: $app_name"
+
+    local stream_index moved=0
+    for stream_index in "${stream_indexes[@]}"; do
+        if pactl move-source-output "$stream_index" "$target_source"; then
+            moved=$((moved + 1))
+        fi
+    done
+    note "$moved captura(s) de '$app_name' devolvida(s) a $target_source."
+}
+
+generate_speech() {
+    local text="$1" profile="$2" requested_engine="$3" raw_file="$4"
+    local engine="$requested_engine" piper_cmd="" kokoro_python="" yourtts_python=""
+
+    if [[ "$engine" == auto ]]; then
+        if [[ "$profile" == chines ]] \
+            && yourtts_python="$(resolve_yourtts_python)"; then
+            engine="yourtts"
+        elif [[ "$profile" == anime || "$profile" == teto ]] \
+            && kokoro_python="$(resolve_kokoro_python)"; then
+            engine="kokoro"
+        elif [[ "$profile" == humana || "$profile" == lula ]] \
+            && [[ -n "$PIPER_MODEL" ]] \
+            && piper_cmd="$(resolve_piper_bin)"; then
+            engine="piper"
+        else
+            engine="espeak"
+        fi
+    fi
+
+    case "$engine" in
+        yourtts)
+            yourtts_python="${yourtts_python:-$(resolve_yourtts_python || true)}"
+            [[ -n "$yourtts_python" ]] || die "YourTTS não está instalado"
+            ensure_yourtts_daemon
+            printf '%s' "$text" \
+                | "$yourtts_python" "$YOURTTS_DAEMON_SCRIPT" synthesize \
+                    --socket "$YOURTTS_SOCKET" --output "$raw_file"
+            ;;
+        kokoro)
+            kokoro_python="${kokoro_python:-$(resolve_kokoro_python || true)}"
+            [[ -n "$kokoro_python" ]] || die "Kokoro não está instalado"
+            local prosody_mode="off" blend_weight="0"
+            if [[ "$profile" == anime ]]; then
+                validate_anime_settings
+                prosody_mode="$ANIME_PROSODY"
+                blend_weight="$ANIME_BLEND_WEIGHT"
+            fi
+            ensure_kokoro_daemon
+            printf '%s' "$text" \
+                | "$kokoro_python" "$KOKORO_DAEMON_SCRIPT" synthesize \
+                    --socket "$KOKORO_SOCKET" --output "$raw_file" \
+                    --prosody "$prosody_mode" --blend-weight "$blend_weight"
+            ;;
+        piper)
+            [[ -n "$PIPER_MODEL" ]] || die "defina PIPER_MODEL em $CONFIG_FILE"
+            [[ -f "$PIPER_MODEL" ]] || die "modelo Piper não encontrado: $PIPER_MODEL"
+            piper_cmd="${piper_cmd:-$(resolve_piper_bin || true)}"
+            [[ -n "$piper_cmd" ]] || die "Piper não está instalado"
+            ensure_piper_daemon
+            local python_cmd
+            python_cmd="$(resolve_piper_python || true)"
+            printf '%s' "$text" \
+                | "$python_cmd" "$PIPER_DAEMON_SCRIPT" synthesize \
+                    --socket "$PIPER_SOCKET" --output "$raw_file"
+            ;;
+        espeak)
+            need espeak-ng
+            local speed pitch amplitude
+            case "$profile" in
+                clara|humana|lula) speed=168; pitch=52; amplitude=155 ;;
+                anime|teto)   speed=168; pitch=52; amplitude=155 ;;
+                chines)       speed=148; pitch=32; amplitude=155 ;;
+                bot)          speed=174; pitch=40; amplitude=160 ;;
+                robo)         speed=158; pitch=28; amplitude=165 ;;
+                radio)        speed=182; pitch=46; amplitude=160 ;;
+            esac
+            if [[ "$profile" == humana || "$profile" == lula ]]; then
+                note "Aviso: Piper ainda não está configurado; usando a voz local clara."
+            elif [[ "$profile" == anime || "$profile" == teto ]]; then
+                note "Aviso: Kokoro não está disponível; usando a voz local clara."
+            elif [[ "$profile" == chines ]]; then
+                note "Aviso: YourTTS não está disponível; usando uma aproximação local."
+            fi
+            espeak-ng -v "$ESPEAK_VOICE" -s "$speed" -p "$pitch" -a "$amplitude" -w "$raw_file" -- "$text"
+            ;;
+        *)
+            die "motor inválido: $engine (use auto, espeak, piper, kokoro ou yourtts)"
+            ;;
+    esac
+}
+
+convert_rvc_voice() {
+    local profile="$1" input_file="$2" output_file="$3" pitch="$4"
+    local index_rate="$5" rms_mix_rate="$6" protect="$7" python_cmd
+    python_cmd="$(resolve_rvc_python || true)"
+    [[ -n "$python_cmd" ]] || die "ambiente RVC não encontrado: $RVC_PYTHON"
+    ensure_rvc_daemon
+    "$python_cmd" "$RVC_DAEMON_SCRIPT" convert \
+        --socket "$RVC_SOCKET" --profile "$profile" \
+        --input "$input_file" --output "$output_file" \
+        --padding-ms "$RVC_PADDING_MS" --threads "$RVC_THREADS" \
+        --pitch "$pitch" --index-rate "$index_rate" \
+        --rms-mix-rate "$rms_mix_rate" --protect "$protect"
+}
+
+convert_teto_voice() {
+    convert_rvc_voice teto "$1" "$2" 0 0.75 0.25 0.33
+}
+
+convert_lula_voice() {
+    convert_rvc_voice lula "$1" "$2" "$LULA_RVC_PITCH" \
+        "$LULA_RVC_INDEX_RATE" "$LULA_RVC_RMS_MIX_RATE" "$LULA_RVC_PROTECT"
+}
+
+produce_profiled_speech() {
+    local input_file="$1" output_file="$2" profile="$3" text="$4" work_dir="$5"
+    if [[ "$profile" == lula ]]; then
+        validate_lula_settings
+        local converted_file="${work_dir}/lula-converted.wav"
+        local started finished
+        started="${EPOCHREALTIME}"
+        convert_lula_voice "$input_file" "$converted_file"
+        finished="${EPOCHREALTIME}"
+        timing_note lula_convert "$started" "$finished"
+        started="${EPOCHREALTIME}"
+        apply_profile "$converted_file" "$output_file" lula "$text"
+        finished="${EPOCHREALTIME}"
+        timing_note lula_finalize "$started" "$finished"
+        return 0
+    fi
+
+    if [[ "$profile" != teto ]]; then
+        apply_profile "$input_file" "$output_file" "$profile" "$text"
+        return 0
+    fi
+
+    # The selected reference used Alpha's original prosody (including terminal
+    # punctuation) before conversion. Keep that exact ordering for Teto.
+    local prepared_file="${work_dir}/teto-base.wav"
+    local converted_file="${work_dir}/teto-converted.wav"
+    local started finished
+    started="${EPOCHREALTIME}"
+    apply_legacy_anime_profile "$input_file" "$prepared_file" "$text"
+    finished="${EPOCHREALTIME}"
+    timing_note teto_prepare "$started" "$finished"
+    started="${EPOCHREALTIME}"
+    convert_teto_voice "$prepared_file" "$converted_file"
+    finished="${EPOCHREALTIME}"
+    timing_note teto_convert "$started" "$finished"
+    started="${EPOCHREALTIME}"
+    apply_profile "$converted_file" "$output_file" teto "$text"
+    finished="${EPOCHREALTIME}"
+    timing_note teto_finalize "$started" "$finished"
+}
+
+apply_legacy_anime_profile() {
+    local input_file="$1" output_file="$2" text="$3"
+    local trimmed_text duration
+    trimmed_text="$(printf '%s' "$text" | sed 's/[[:space:]]*$//')"
+    if [[ "$trimmed_text" == *\? || "$trimmed_text" == *\! ]]; then
+        need ffprobe
+        duration="$(ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 "$input_file")"
+        if awk -v duration="$duration" 'BEGIN { exit !(duration >= 0.75) }'; then
+            if [[ "$trimmed_text" == *\? ]]; then
+                # Levanta somente a última sílaba. A sobreposição curta evita
+                # uma mudança brusca e os formantes permanecem naturais.
+                ffmpeg -hide_banner -loglevel error -y -i "$input_file" \
+                    -filter_complex "[0:a]areverse,silenceremove=start_periods=1:start_duration=0.05:start_threshold=-45dB,areverse,asplit=2[qhead][qtail];[qhead]areverse,atrim=start=0.408,areverse[qh];[qtail]areverse,atrim=end=0.42,areverse,rubberband=tempo=1:pitch=1.08:transients=smooth:detector=soft:formant=preserved:pitchq=consistency[qt];[qh][qt]acrossfade=d=0.012:c1=tri:c2=tri,apad=pad_dur=0.20,loudnorm=I=-15:TP=-1.5:LRA=7[voice]" \
+                    -map "[voice]" -ar 48000 -ac 2 -c:a pcm_s16le "$output_file"
+                return 0
+            fi
+
+            # Exclamações ganham energia no final, mas bem menos mudança de
+            # tom que perguntas para não soar como um efeito eletrônico.
+            ffmpeg -hide_banner -loglevel error -y -i "$input_file" \
+                -filter_complex "[0:a]areverse,silenceremove=start_periods=1:start_duration=0.05:start_threshold=-45dB,areverse,asplit=2[ehead][etail];[ehead]areverse,atrim=start=0.40,areverse[eh];[etail]areverse,atrim=end=0.42,areverse,rubberband=tempo=1:pitch=1.04:transients=smooth:detector=soft:formant=preserved:pitchq=consistency,volume=1.14[et];[eh][et]acrossfade=d=0.02:c1=tri:c2=tri,apad=pad_dur=0.20,loudnorm=I=-15:TP=-1.5:LRA=7[voice]" \
+                -map "[voice]" -ar 48000 -ac 2 -c:a pcm_s16le "$output_file"
+            return 0
+        fi
+    fi
+
+    apply_profile "$input_file" "$output_file" anime "$text"
+}
+
+apply_profile() {
+    local input_file="$1" output_file="$2" profile="$3" text="${4:-}"
+    local filters
+
+    case "$profile" in
+        clara|humana)
+            filters="highpass=f=90,lowpass=f=9000,acompressor=threshold=0.12:ratio=2.5:attack=8:release=80,loudnorm=I=-15:TP=-1.5:LRA=6"
+            ;;
+        anime|teto)
+            filters="loudnorm=I=-15:TP=-1.5:LRA=7"
+            ;;
+        lula)
+            filters="atempo=${LULA_TEMPO},highpass=f=70,lowpass=f=9000,acompressor=threshold=0.14:ratio=2.2:attack=8:release=90,loudnorm=I=-15:TP=-1.5:LRA=7"
+            ;;
+        chines)
+            filters="highpass=f=70,lowpass=f=8000,acompressor=threshold=0.13:ratio=2.2:attack=8:release=90,loudnorm=I=-15:TP=-1.5:LRA=7"
+            ;;
+        bot)
+            filters="highpass=f=140,lowpass=f=6500,tremolo=f=23:d=0.22,chorus=0.65:0.8:35:0.22:0.20:1.7,acompressor=threshold=0.10:ratio=3:attack=6:release=70,loudnorm=I=-15:TP=-1.5:LRA=6"
+            ;;
+        robo)
+            filters="highpass=f=180,lowpass=f=4800,tremolo=f=38:d=0.68,flanger=delay=3:depth=2:regen=20:width=60:speed=0.6,acompressor=threshold=0.08:ratio=4:attack=4:release=60,loudnorm=I=-15:TP=-1.5:LRA=6"
+            ;;
+        radio)
+            filters="highpass=f=300,lowpass=f=3400,equalizer=f=1600:t=q:w=1.1:g=5,acompressor=threshold=0.08:ratio=5:attack=3:release=50,loudnorm=I=-15:TP=-1.5:LRA=6"
+            ;;
+    esac
+
+    ffmpeg -hide_banner -loglevel error -y -i "$input_file" \
+        -af "$filters" -ar 48000 -ac 2 -c:a pcm_s16le "$output_file"
+}
+
+say_text() {
+    local profile="$DEFAULT_PROFILE" engine="auto" hear="$DEFAULT_HEAR"
+    local -a words=()
+
+    if [[ "${1:-}" == teto || "${1:-}" == lula || "${1:-}" == chines ]]; then
+        profile="$1"
+        shift
+    fi
+
+    while (($#)); do
+        case "$1" in
+            -p|--profile)
+                (($# >= 2)) || die "faltou o nome do perfil"
+                profile="$2"
+                shift 2
+                ;;
+            -e|--engine)
+                (($# >= 2)) || die "faltou o nome do motor"
+                engine="$2"
+                shift 2
+                ;;
+            --hear)
+                hear="yes"
+                shift
+                ;;
+            --no-hear)
+                hear="no"
+                shift
+                ;;
+            --)
+                shift
+                words+=("$@")
+                break
+                ;;
+            -*) die "opção desconhecida de say: $1" ;;
+            *) words+=("$1"); shift ;;
+        esac
+    done
+
+    profile_is_valid "$profile" || die "perfil inválido: $profile"
+
+    local text
+    if ((${#words[@]})); then
+        text="${words[*]}"
+    elif [[ ! -t 0 ]]; then
+        text="$(< /dev/stdin)"
+    else
+        printf 'Digite a frase: ' >&2
+        IFS= read -r text
+    fi
+
+    [[ -n "${text//[[:space:]]/}" ]] || die "o texto está vazio"
+
+    need ffmpeg
+    need paplay
+    need flock
+    start_microphone
+    prepare_runtime
+
+    exec 9>"$LOCK_FILE"
+    flock 9
+
+    local work_dir raw_file processed_file hear_pid=""
+    work_dir="$(mktemp -d "${RUNTIME_DIR}/speech.XXXXXX")"
+    raw_file="${work_dir}/raw.wav"
+    processed_file="${work_dir}/voice.wav"
+
+    cleanup_speech() {
+        rm -f -- "$raw_file" "$processed_file" \
+            "${work_dir}/teto-base.wav" "${work_dir}/teto-converted.wav" \
+            "${work_dir}/lula-converted.wav"
+        rmdir -- "$work_dir" 2>/dev/null || true
+    }
+    trap cleanup_speech RETURN
+
+    generate_speech "$text" "$profile" "$engine" "$raw_file"
+    produce_profiled_speech "$raw_file" "$processed_file" "$profile" "$text" "$work_dir"
+
+    if [[ "$hear" == yes ]]; then
+        paplay --volume=65536 "$processed_file" &
+        hear_pid=$!
+    fi
+
+    if ! paplay --volume=65536 --device="$SINK_NAME" "$processed_file"; then
+        [[ -z "$hear_pid" ]] || wait "$hear_pid" 2>/dev/null || true
+        die "não foi possível enviar a fala ao microfone virtual"
+    fi
+    [[ -z "$hear_pid" ]] || wait "$hear_pid" 2>/dev/null || true
+
+    trap - RETURN
+    cleanup_speech
+}
+
+render_text() {
+    local profile="$DEFAULT_PROFILE" engine="auto" output_file=""
+    local -a words=()
+
+    if [[ "${1:-}" == teto || "${1:-}" == lula || "${1:-}" == chines ]]; then
+        profile="$1"
+        shift
+    fi
+
+    while (($#)); do
+        case "$1" in
+            -p|--profile)
+                (($# >= 2)) || die "faltou o nome do perfil"
+                profile="$2"
+                shift 2
+                ;;
+            -e|--engine)
+                (($# >= 2)) || die "faltou o nome do motor"
+                engine="$2"
+                shift 2
+                ;;
+            -o|--output)
+                (($# >= 2)) || die "faltou o caminho de saída"
+                output_file="$2"
+                shift 2
+                ;;
+            --)
+                shift
+                words+=("$@")
+                break
+                ;;
+            -*) die "opção desconhecida de render: $1" ;;
+            *) words+=("$1"); shift ;;
+        esac
+    done
+
+    profile_is_valid "$profile" || die "perfil inválido: $profile"
+
+    local text
+    if ((${#words[@]})); then
+        text="${words[*]}"
+    elif [[ ! -t 0 ]]; then
+        text="$(< /dev/stdin)"
+    else
+        printf 'Digite a frase: ' >&2
+        IFS= read -r text
+    fi
+    [[ -n "${text//[[:space:]]/}" ]] || die "o texto está vazio"
+
+    if [[ -z "$output_file" ]]; then
+        output_file="${PWD}/voxtype-$(date +%Y%m%d-%H%M%S).wav"
+    elif [[ "$output_file" != /* ]]; then
+        output_file="${PWD}/${output_file}"
+    fi
+    [[ -d "$(dirname "$output_file")" ]] || die "diretório de saída não existe: $(dirname "$output_file")"
+
+    need ffmpeg
+    need flock
+    prepare_runtime
+    exec 9>"$LOCK_FILE"
+    flock 9
+
+    local work_dir raw_file
+    work_dir="$(mktemp -d "${RUNTIME_DIR}/render.XXXXXX")"
+    raw_file="${work_dir}/raw.wav"
+
+    cleanup_render() {
+        rm -f -- "$raw_file" \
+            "${work_dir}/teto-base.wav" "${work_dir}/teto-converted.wav" \
+            "${work_dir}/lula-converted.wav"
+        rmdir -- "$work_dir" 2>/dev/null || true
+    }
+    trap cleanup_render RETURN
+
+    generate_speech "$text" "$profile" "$engine" "$raw_file"
+    produce_profiled_speech "$raw_file" "$output_file" "$profile" "$text" "$work_dir"
+
+    trap - RETURN
+    cleanup_render
+    printf '%s\n' "$output_file"
+}
+
+talk_mode() {
+    local profile="$DEFAULT_PROFILE"
+    if [[ "${1:-}" == "--profile" || "${1:-}" == "-p" ]]; then
+        [[ -n "${2:-}" ]] || die "faltou o nome do perfil"
+        profile="$2"
+        shift 2
+    fi
+    (($# == 0)) || die "uso: $0 talk [--profile PERFIL]"
+    profile_is_valid "$profile" || die "perfil inválido: $profile"
+
+    start_microphone
+    printf 'VoxType pronto. Perfil: %s\n' "$profile"
+    printf 'Digite uma frase por linha. Comandos: /perfil NOME, /perfis, /sair\n'
+
+    local line requested
+    while true; do
+        printf 'voxtype> '
+        IFS= read -r line || break
+        case "$line" in
+            /sair|/exit|/quit) break ;;
+            /perfis) print_profiles ;;
+            /perfil\ *)
+                requested="${line#/perfil }"
+                if profile_is_valid "$requested"; then
+                    profile="$requested"
+                    printf 'Perfil alterado para %s.\n' "$profile"
+                else
+                    printf 'Perfil inválido: %s\n' "$requested" >&2
+                fi
+                ;;
+            '') ;;
+            *) "$0" say --profile "$profile" -- "$line" ;;
+        esac
+    done
+}
+
+gui_mode() {
+    need zenity
+    start_microphone
+
+    local result text profile combo_values
+    case "$DEFAULT_PROFILE" in
+        chines) combo_values="chines|lula|teto|anime|humana|bot|clara|robo|radio" ;;
+        lula)   combo_values="lula|chines|teto|anime|humana|bot|clara|robo|radio" ;;
+        teto)   combo_values="teto|chines|lula|anime|humana|bot|clara|robo|radio" ;;
+        humana) combo_values="humana|chines|lula|teto|anime|bot|clara|robo|radio" ;;
+        anime)  combo_values="anime|chines|lula|teto|humana|bot|clara|robo|radio" ;;
+        clara)  combo_values="clara|chines|lula|teto|humana|anime|bot|robo|radio" ;;
+        robo)   combo_values="robo|bot|chines|lula|teto|anime|humana|clara|radio" ;;
+        radio)  combo_values="radio|bot|chines|lula|teto|anime|humana|clara|robo" ;;
+        *)      combo_values="bot|chines|lula|teto|anime|humana|clara|robo|radio" ;;
+    esac
+    while true; do
+        result="$(
+            zenity --forms \
+                --title="$APP_NAME — falar" \
+                --text="Digite o que o microfone virtual deve falar" \
+                --add-entry="Texto" \
+                --add-combo="Voz" \
+                --combo-values="$combo_values" \
+                --separator=$'\x1f' \
+                --width=620
+        )" || break
+        IFS=$'\x1f' read -r text profile <<< "$result"
+        [[ -z "${text//[[:space:]]/}" ]] || "$0" say --profile "${profile:-$DEFAULT_PROFILE}" -- "$text"
+    done
+}
+
+print_help() {
+    cat <<EOF
+$APP_NAME — transforme texto em um microfone virtual
+
+Uso:
+  $0 start
+  $0 stop
+  $0 status
+  $0 daemon [start|stop|status] [piper|kokoro|rvc|yourtts|all]
+  $0 connect [aplicativo]
+  $0 disconnect [aplicativo]
+  $0 say [--profile PERFIL] [--hear] [--engine MOTOR] TEXTO
+  $0 render [--profile PERFIL] [--engine MOTOR] [-o ARQUIVO] TEXTO
+  $0 talk [--profile PERFIL]
+  $0 gui
+  $0 profiles
+
+Exemplos:
+  $0 say "Olá, estou falando pelo teclado."
+  $0 say teto "Horas de intensa pesquisa científica!"
+  $0 say lula "Companheiros, hoje tem meme na call!"
+  $0 say chines "O verdadeiro mestre aprende até com os próprios erros."
+  $0 say --profile robo --hear "Sistema iniciado."
+  $0 say --no-hear "Somente a call ouvirá esta frase."
+  $0 render --profile humana -o previa.wav "Esta é uma prévia segura."
+  $0 connect discord
+  $0 disconnect discord
+  $0 talk --profile bot
+
+O dispositivo a selecionar no Discord/Brave é: $SOURCE_DESCRIPTION
+EOF
+}
+
+main() {
+    load_config
+    case "${1:-help}" in
+        start) shift; (($# == 0)) || die "start não recebe argumentos"; start_microphone ;;
+        stop) shift; (($# == 0)) || die "stop não recebe argumentos"; stop_microphone ;;
+        status) shift; (($# == 0)) || die "status não recebe argumentos"; show_status ;;
+        daemon) shift; daemon_control "$@" ;;
+        connect) shift; connect_application "$@" ;;
+        disconnect) shift; disconnect_application "$@" ;;
+        say) shift; say_text "$@" ;;
+        render) shift; render_text "$@" ;;
+        talk) shift; talk_mode "$@" ;;
+        gui) shift; (($# == 0)) || die "gui não recebe argumentos"; gui_mode ;;
+        profiles|perfis) shift; (($# == 0)) || die "profiles não recebe argumentos"; print_profiles ;;
+        help|-h|--help) print_help ;;
+        *) die "comando desconhecido: $1 (use --help)" ;;
+    esac
+}
+
+main "$@"
